@@ -24,6 +24,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showForm, setShowForm] = useState(false)
+  const [showGuestForm, setShowGuestForm] = useState(false)
+  const [guestName, setGuestName] = useState('')
   const [editingExpense, setEditingExpense] = useState(null)
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
@@ -227,6 +229,27 @@ export default function App() {
     return transfers
   })()
 
+  async function addGuest(event) {
+    event.preventDefault()
+    const name = guestName.trim()
+    if (!name || name.length > 40) {
+      setError('Ingresá un nombre de hasta 40 caracteres.')
+      return
+    }
+    setBusy(true); setError('')
+    try {
+      const { error: guestError } = await supabase.rpc('add_trip_guest', {
+        p_trip_id: tripId,
+        p_display_name: name,
+      })
+      if (guestError) throw guestError
+      await loadTrip(tripId, memberId)
+      setGuestName('')
+      setShowGuestForm(false)
+      setNotice(name + ' se sumó al grupo. Ya podés incluirlo en los gastos.')
+    } catch (e) { setError(getError(e)) } finally { setBusy(false) }
+  }
+
   async function copyInvite() {
     try { await navigator.clipboard.writeText(inviteLink); setNotice('Enlace copiado. ¡Mandalo al grupo!') }
     catch { setNotice('Copiá el enlace que aparece debajo del botón.') }
@@ -255,7 +278,7 @@ export default function App() {
       <div className="sun sun-one"/><div className="sun sun-two"/>
       <header className="topbar"><a className="brand" href="#"><span className="brand-mark">c<span>·</span>b</span><span>chocolate <b>brasil</b></span></a><div className="trip-pill"><span className="live-dot"/> VIAJE COMPARTIDO</div></header>
       <section className="hero"><div className="hero-copy"><div className="eyebrow"><span>☀</span> {trip.name.toUpperCase()}</div><h1>Florianópolis 2027<br/><em>¡Hora de disfrutar!</em></h1><p>Todos los gastos del viaje, en un solo lugar. Sin calculadora, sin discusiones y sin perder tiempo.</p><div className="hero-meta">🌊 Un viaje, un equipo, todo compartido.</div></div><div className="hero-art"><div className="art-sun"/><div className="art-palm palm-left"><i/><b/><b/><b/></div><div className="art-palm palm-right"><i/><b/><b/><b/></div><div className="art-sea"/><div className="art-sand"/><div className="art-umbrella"><i/><b/></div><div className="art-coconut">🥥</div><div className="art-wave">〰 〰 〰</div></div></section>
-      <section className="summary-grid"><article className="summary-card total-card"><span className="card-kicker">GASTOS DEL GRUPO</span><div className="summary-number">{money(totalSpent)}</div><div className="summary-foot">🧾 {expenses.length} gastos registrados</div></article><article className="summary-card average-card"><span className="card-kicker">PROMEDIO POR PERSONA</span><div className="summary-number">{money(people.length ? Math.round(totalSpent / people.length) : 0)}</div><div className="summary-foot">🌴 Entre {people.length} viajeros</div></article><article className="summary-card people-card"><span className="card-kicker">EL GRUPO</span><div className="avatar-stack">{people.map((p,i)=><span className={`avatar avatar-${colors[i % colors.length]}`} key={p.id}>{icons[i % icons.length]}</span>)}</div><div className="summary-foot">{people.length} personas compartiendo</div></article></section>
+      <section className="summary-grid"><article className="summary-card total-card"><span className="card-kicker">GASTOS DEL GRUPO</span><div className="summary-number">{money(totalSpent)}</div><div className="summary-foot">🧾 {expenses.length} gastos registrados</div></article><article className="summary-card average-card"><span className="card-kicker">PROMEDIO POR PERSONA</span><div className="summary-number">{money(people.length ? Math.round(totalSpent / people.length) : 0)}</div><div className="summary-foot">🌴 Entre {people.length} viajeros</div></article><article className="summary-card people-card"><span className="card-kicker">EL GRUPO</span><div className="people-card-avatars"><div className="avatar-stack">{people.map((p,i)=><span className={`avatar avatar-${colors[i % colors.length]}`} key={p.id} title={p.display_name}>{icons[i % icons.length]}</span>)}</div>{people.some((p)=>p.id===memberId && p.is_owner) && <button type="button" className="add-person-button" onClick={()=>{setShowGuestForm((v)=>!v);setGuestName('')}} aria-label="Agregar participante" title="Agregar participante">{showGuestForm?'×':'+'}</button>}</div><div className="summary-foot">{people.length} personas compartiendo</div>{showGuestForm && <form className="guest-form" onSubmit={addGuest}><input value={guestName} onChange={(e)=>setGuestName(e.target.value)} placeholder="Nombre del participante" maxLength="40" autoFocus required/><div><button type="submit" className="primary-button" disabled={busy}>{busy?'Sumando…':'Agregar'}</button><button type="button" className="secondary-button" onClick={()=>{setShowGuestForm(false);setGuestName('')}}>Cancelar</button></div></form>}</article></section>
       {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Cerrar">×</button></div>}
       {error && <div className="notice error-notice" role="alert">{error}<button onClick={() => setError('')} aria-label="Cerrar">×</button></div>}
       <section className="content-grid">
