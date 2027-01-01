@@ -16,7 +16,7 @@ export default function App() {
   const [memberId, setMemberId] = useState('')
   const [people, setPeople] = useState([])
   const [expenses, setExpenses] = useState([])
-  const [inviteLink, setInviteLink] = useState('')
+  const [inviteLink, setInviteLink] = useState(localStorage.getItem('chocolate-brasil-invite-link') || '')
   const [tripName, setTripName] = useState('Florianópolis · Brasil')
   const [displayName, setDisplayName] = useState('')
   const [inviteCode, setInviteCode] = useState(inviteFromUrl)
@@ -73,7 +73,6 @@ export default function App() {
     }
     setTripId(id)
     localStorage.setItem(activeTripKey, id)
-    setInviteLink('')
     window.history.replaceState({}, '', window.location.pathname)
   }
 
@@ -95,6 +94,7 @@ export default function App() {
       const link = new URL(window.location.href)
       link.search = '?join=' + encodeURIComponent(created.invite_code)
       setInviteLink(link.toString())
+      localStorage.setItem('chocolate-brasil-invite-link', link.toString())
       setNotice('¡Viaje creado! Compartí el enlace para invitar al grupo.')
     } catch (e) { setError(getError(e)) } finally { setBusy(false) }
   }
@@ -205,7 +205,7 @@ export default function App() {
         </div>
         <aside className="panel balance-panel"><div className="panel-heading balance-heading"><div><span className="section-kicker">TODO EN ORDEN</span><h2>¿Cómo vamos?</h2></div><span className="balance-stamp">R$ BRL</span></div><p className="panel-intro">Lo que puso cada uno y lo que le corresponde pagar.</p><div className="balance-list">{balances.map((p,i)=><div className="balance-person" key={p.id}><div className={`avatar avatar-${colors[i%colors.length]}`}>{icons[i%icons.length]}</div><div className="balance-info"><strong>{p.display_name}</strong><div className="balance-bar"><i style={{width:`${Math.max(5,p.paid/Math.max(...balances.map(x=>x.paid),1)*100)}%`}}/></div><span>Pagó {money(p.paid)}</span></div><div className={p.balance>=0?'balance-value positive':'balance-value negative'}><strong>{p.balance>=0?'+':'−'}{money(Math.abs(p.balance))}</strong><span>{p.balance>=0?'A favor':'Debe'}</span></div></div>)}</div><div className="settlement-box"><span className="settlement-icon">🤝</span><div><strong>Cómo saldar las cuentas</strong><p>La app compensa los saldos para que haya la menor cantidad de transferencias posible.</p></div></div>{settlements.length?<div className="settlement-list">{settlements.map((t,i)=><div className="settlement-row" key={i}><span>{people.find(p=>p.id===t.from)?.display_name} <b>→</b> {people.find(p=>p.id===t.to)?.display_name}</span><strong>{money(t.amount)}</strong></div>)}</div>:<div className="all-settled">✨ ¡Todo está saldado!</div>}<div className="balance-legend"><span><i className="legend-green"/> A favor</span><span><i className="legend-coral"/> Tiene que poner</span></div></aside>
       </section>
-      <section className="panel invite-panel"><div><span className="section-kicker">SUMÁ A LOS DEMÁS</span><h2>Compartí el viaje 🌴</h2><p className="panel-intro">Todos los que tengan el enlace pueden sumarse y ver los gastos de este grupo.</p></div><button className="primary-button" onClick={()=>{const url=new URL(window.location.href);url.search='';url.searchParams.set('join','');setInviteLink(url.toString())}}>Preparar invitación</button>{inviteLink&&<div className="invite-created"><input readOnly value={inviteLink}/><button className="primary-button" onClick={copyInvite}>Copiar enlace</button></div>}</section>
+      <section className="panel invite-panel"><div><span className="section-kicker">SUMÁ A LOS DEMÁS</span><h2>Compartí el viaje 🌴</h2><p className="panel-intro">Todos los que tengan el enlace pueden sumarse y ver los gastos de este grupo.</p></div>{inviteLink&&<div className="invite-created"><input readOnly value={inviteLink}/><button className="primary-button" onClick={copyInvite}>Copiar enlace</button></div>}</section>
       <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL · VIAJAR ES COMPARTIR</span><span className="connection"><i/> Compartilhado em tempo real</span></footer>
     </main>
   )
