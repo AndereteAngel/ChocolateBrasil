@@ -6,7 +6,7 @@ const icons = ['👒', '🕶️', '🍉', '🌴', '🐚', '🍍', '🦩', '🌺'
 const colors = ['mint', 'blue', 'pink', 'yellow']
 const getError = (error) => error?.message || 'No pudimos completar la operación. Intentá nuevamente.'
 const activeTripKey = 'chocolate-brasil-active-trip'
-const avatarPositions = { cristian: '0% 10%', chiara: '33.333% 10%', bety: '66.667% 10%', rodri: '100% 10%', rodrigo: '100% 10%', jor: '0% 90%', guillermo: '33.333% 90%', angel: '66.667% 90%', maca: '100% 90%' }
+const avatarPositions = { cristian: '0% 0%', chiara: '33.333% 0%', bety: '66.667% 0%', rodri: '100% 0%', rodrigo: '100% 0%', jor: '0% 100%', guillermo: '33.333% 100%', angel: '66.667% 100%', maca: '100% 100%' }
 const getAvatarPosition = (name = '') => avatarPositions[name.trim().toLowerCase().replace('á','a').replace('é','e').replace('í','i').replace('ó','o').replace('ú','u')] || null
 const avatarStyle = (name) => { const position = getAvatarPosition(name); return position ? { '--avatar-position': position } : undefined }
 
