@@ -1,193 +1,212 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { supabase } from './lib/supabase'
 
-const initialPeople = [
-  { id: 'ana', name: 'Ana', emoji: '👒', color: 'mint' },
-  { id: 'marcos', name: 'Marcos', emoji: '🕶️', color: 'blue' },
-  { id: 'sofi', name: 'Sofi', emoji: '🍉', color: 'pink' },
-  { id: 'leo', name: 'Leo', emoji: '🌴', color: 'yellow' },
-]
-
-const initialExpenses = [
-  { id: 1, title: 'Almuerzo frente al mar', category: 'Comida', icon: '🥥', amount: 185, paidBy: 'ana', sharedBy: ['ana', 'marcos', 'sofi', 'leo'], date: 'Hoy' },
-  { id: 2, title: 'Sombrilla y reposeras', category: 'Playa', icon: '🏖️', amount: 72, paidBy: 'marcos', sharedBy: ['ana', 'marcos', 'sofi', 'leo'], date: 'Hoy' },
-  { id: 3, title: 'Supermercado', category: 'Compras', icon: '🍍', amount: 125, paidBy: 'sofi', sharedBy: ['ana', 'sofi', 'leo'], date: 'Ayer' },
-]
-
-const money = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(value)
+const money = (cents = 0) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)
+const icons = ['👒', '🕶️', '🍉', '🌴', '🐚', '🍍', '🦩', '🌺']
+const colors = ['mint', 'blue', 'pink', 'yellow']
+const getError = (error) => error?.message || 'No pudimos completar la operación. Intentá nuevamente.'
+const activeTripKey = 'chocolate-brasil-active-trip'
 
 export default function App() {
-  const [people, setPeople] = useState(initialPeople)
-  const [expenses, setExpenses] = useState(initialExpenses)
+  const inviteFromUrl = new URLSearchParams(window.location.search).get('join') || ''
+  const [session, setSession] = useState(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [tripId, setTripId] = useState(localStorage.getItem(activeTripKey) || '')
+  const [trip, setTrip] = useState(null)
+  const [memberId, setMemberId] = useState('')
+  const [people, setPeople] = useState([])
+  const [expenses, setExpenses] = useState([])
+  const [inviteLink, setInviteLink] = useState('')
+  const [tripName, setTripName] = useState('Florianópolis · Brasil')
+  const [displayName, setDisplayName] = useState('')
+  const [inviteCode, setInviteCode] = useState(inviteFromUrl)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
-  const [payer, setPayer] = useState('ana')
-  const [selected, setSelected] = useState(initialPeople.map((person) => person.id))
+  const [payer, setPayer] = useState('')
+  const [selected, setSelected] = useState([])
   const [category, setCategory] = useState('Comida')
-  const [notice, setNotice] = useState('')
+  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10))
 
-  const totals = useMemo(() => {
-    const result = Object.fromEntries(people.map((person) => [person.id, { paid: 0, share: 0 }]))
-    expenses.forEach((expense) => {
-      if (result[expense.paidBy]) result[expense.paidBy].paid += expense.amount
-      const basePart = Math.floor(expense.amount / expense.sharedBy.length)
-      const remainder = expense.amount % expense.sharedBy.length
-      expense.sharedBy.forEach((id, index) => {
-        if (result[id]) result[id].share += basePart + (index < remainder ? 1 : 0)
-      })
-    })
-    return result
-  }, [expenses, people])
+  useEffect(() => {
+    let mounted = true
+    supabase?.auth.getSession().then(({ data }) => {
+      if (mounted) { setSession(data.session); setAuthLoading(false) }
+    }).catch(() => { if (mounted) setAuthLoading(false) })
+    const { data: listener } = supabase?.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      setAuthLoading(false)
+    }) || { data: { subscription: null } }
+    return () => { mounted = false; listener?.subscription?.unsubscribe() }
+  }, [])
 
-  const totalSpent = expenses.reduce((sum, expense) => sum + expense.amount, 0)
-  const average = people.length ? totalSpent / people.length : 0
-  const balances = people.map((person) => ({ ...person, balance: totals[person.id].paid - totals[person.id].share }))
-  const settlements = (() => {
-    const creditors = balances.filter((person) => person.balance > 0).map((person) => ({ id: person.id, amount: person.balance }))
-    const debtors = balances.filter((person) => person.balance < 0).map((person) => ({ id: person.id, amount: Math.abs(person.balance) }))
-    const transfers = []
-    let creditorIndex = 0
-    let debtorIndex = 0
-    while (creditorIndex < creditors.length && debtorIndex < debtors.length) {
-      const amount = Math.min(creditors[creditorIndex].amount, debtors[debtorIndex].amount)
-      if (amount > 0) transfers.push({ from: debtors[debtorIndex].id, to: creditors[creditorIndex].id, amount })
-      creditors[creditorIndex].amount -= amount
-      debtors[debtorIndex].amount -= amount
-      if (creditors[creditorIndex].amount === 0) creditorIndex += 1
-      if (debtors[debtorIndex].amount === 0) debtorIndex += 1
+  async function ensureSession() {
+    if (!supabase) throw new Error('Falta configurar la conexión con la base de datos.')
+    const { data: current } = await supabase.auth.getSession()
+    if (current.session) { setSession(current.session); return current.session }
+    const { data, error: authError } = await supabase.auth.signInAnonymously()
+    if (authError) throw new Error(authError.message.includes('Anonymous') ? 'Hay que habilitar el acceso anónimo en Supabase para que puedas entrar sin correo ni contraseña.' : getError(authError))
+    setSession(data.session)
+    return data.session
+  }
+
+  async function loadTrip(id, currentMemberId = '') {
+    const [tripResult, peopleResult, expenseResult] = await Promise.all([
+      supabase.from('trips').select('id,name').eq('id', id).single(),
+      supabase.from('trip_members').select('id,display_name,is_owner,user_id').eq('trip_id', id).order('created_at'),
+      supabase.from('expenses').select('id,title,category,amount_cents,paid_by,expense_date,created_at,expense_shares(member_id,share_cents)').eq('trip_id', id).order('created_at', { ascending: false }),
+    ])
+    if (tripResult.error) throw tripResult.error
+    if (peopleResult.error) throw peopleResult.error
+    if (expenseResult.error) throw expenseResult.error
+    setTrip(tripResult.data)
+    setPeople(peopleResult.data)
+    setExpenses(expenseResult.data)
+    const mine = peopleResult.data.find((p) => p.user_id === session?.user?.id)
+    setMemberId(currentMemberId || mine?.id || '')
+    if (peopleResult.data.length) {
+      setPayer((current) => current || mine?.id || peopleResult.data[0].id)
+      setSelected((current) => current.length ? current : peopleResult.data.map((p) => p.id))
     }
-    return transfers
-  })()
-  const maxPaid = Math.max(...people.map((person) => totals[person.id].paid), 1)
+    setTripId(id)
+    localStorage.setItem(activeTripKey, id)
+    setInviteLink('')
+    window.history.replaceState({}, '', window.location.pathname)
+  }
 
-  function addExpense(event) {
-    event.preventDefault()
-    const numericAmount = Number(amount)
-    if (!title.trim() || !numericAmount || numericAmount <= 0 || selected.length === 0) {
-      setNotice('Completá el concepto, el importe y al menos una persona.')
-      return
+  useEffect(() => {
+    if (!session || !tripId || !supabase) return
+    loadTrip(tripId).catch((e) => { setError(getError(e)); setTrip(null); setTripId(''); localStorage.removeItem(activeTripKey) })
+    // The active trip is loaded once per selected trip/session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.user?.id, tripId])
+
+  async function createTrip(event) {
+    event.preventDefault(); setBusy(true); setError('')
+    try {
+      await ensureSession()
+      const { data, error: rpcError } = await supabase.rpc('create_trip', { p_name: tripName.trim(), p_display_name: displayName.trim() })
+      if (rpcError) throw rpcError
+      const created = Array.isArray(data) ? data[0] : data
+      await loadTrip(created.trip_id, created.member_id)
+      const link = new URL(window.location.href)
+      link.search = '?join=' + encodeURIComponent(created.invite_code)
+      setInviteLink(link.toString())
+      setNotice('¡Viaje creado! Compartí el enlace para invitar al grupo.')
+    } catch (e) { setError(getError(e)) } finally { setBusy(false) }
+  }
+
+  async function joinTrip(event) {
+    event.preventDefault(); setBusy(true); setError('')
+    try {
+      await ensureSession()
+      const { data, error: rpcError } = await supabase.rpc('join_trip', { p_invite_code: inviteCode.trim(), p_display_name: displayName.trim() })
+      if (rpcError) throw rpcError
+      const joined = Array.isArray(data) ? data[0] : data
+      await loadTrip(joined.trip_id, joined.member_id)
+      setNotice('¡Ya estás dentro del viaje!')
+    } catch (e) { setError(getError(e)) } finally { setBusy(false) }
+  }
+
+  async function addExpense(event) {
+    event.preventDefault(); setBusy(true); setError('')
+    const cents = Math.round(Number(amount) * 100)
+    if (!title.trim() || !Number.isSafeInteger(cents) || cents <= 0 || !payer || selected.length === 0) {
+      setError('Completá el concepto, un importe válido, quién pagó y al menos una persona que comparta.')
+      setBusy(false); return
     }
-    setExpenses((current) => [{
-      id: Date.now(),
-      title: title.trim(),
-      category,
-      icon: category === 'Comida' ? '🥥' : category === 'Playa' ? '🏖️' : category === 'Traslados' ? '🚙' : '🛍️',
-      amount: numericAmount,
-      paidBy: payer,
-      sharedBy: selected,
-      date: 'Ahora',
-    }, ...current])
-    setTitle('')
-    setAmount('')
-    setSelected(people.map((person) => person.id))
-    setShowForm(false)
-    setNotice('¡Gasto agregado! Los saldos se actualizaron.')
+    try {
+      const { data: inserted, error: insertError } = await supabase.from('expenses').insert({
+        trip_id: tripId, title: title.trim(), category, amount_cents: cents,
+        paid_by: payer, created_by: session.user.id, expense_date: expenseDate,
+      }).select('id').single()
+      if (insertError) throw insertError
+      const base = Math.floor(cents / selected.length)
+      const remainder = cents % selected.length
+      const shares = selected.map((id, index) => ({ expense_id: inserted.id, trip_id: tripId, member_id: id, share_cents: base + (index < remainder ? 1 : 0) }))
+      const { error: shareError } = await supabase.from('expense_shares').insert(shares)
+      if (shareError) {
+        await supabase.from('expenses').delete().eq('id', inserted.id)
+        throw shareError
+      }
+      await loadTrip(tripId, memberId)
+      setTitle(''); setAmount(''); setCategory('Comida'); setShowForm(false)
+      setNotice('¡Gasto guardado! Todos los integrantes ya pueden verlo.')
+    } catch (e) { setError(getError(e)) } finally { setBusy(false) }
   }
 
   function togglePerson(id) {
-    setSelected((current) => current.includes(id) ? current.filter((personId) => personId !== id) : [...current, id])
+    setSelected((current) => current.includes(id) ? current.filter((x) => x !== id) : [...current, id])
   }
+
+  const totals = useMemo(() => {
+    const result = Object.fromEntries(people.map((p) => [p.id, { paid: 0, share: 0 }]))
+    expenses.forEach((expense) => {
+      if (result[expense.paid_by]) result[expense.paid_by].paid += Number(expense.amount_cents)
+      ;(expense.expense_shares || []).forEach((share) => { if (result[share.member_id]) result[share.member_id].share += Number(share.share_cents) })
+    })
+    return result
+  }, [people, expenses])
+  const totalSpent = expenses.reduce((sum, e) => sum + Number(e.amount_cents), 0)
+  const balances = people.map((p) => ({ ...p, paid: totals[p.id]?.paid || 0, balance: (totals[p.id]?.paid || 0) - (totals[p.id]?.share || 0) }))
+  const settlements = (() => {
+    const creditors = balances.filter((p) => p.balance > 0).map((p) => ({ id: p.id, amount: p.balance }))
+    const debtors = balances.filter((p) => p.balance < 0).map((p) => ({ id: p.id, amount: -p.balance }))
+    const transfers = []; let i = 0; let j = 0
+    while (i < creditors.length && j < debtors.length) {
+      const cents = Math.min(creditors[i].amount, debtors[j].amount)
+      if (cents) transfers.push({ from: debtors[j].id, to: creditors[i].id, amount: cents })
+      creditors[i].amount -= cents; debtors[j].amount -= cents
+      if (!creditors[i].amount) i++
+      if (!debtors[j].amount) j++
+    }
+    return transfers
+  })()
+
+  async function copyInvite() {
+    try { await navigator.clipboard.writeText(inviteLink); setNotice('Enlace copiado. ¡Mandalo al grupo!') }
+    catch { setNotice('Copiá el enlace que aparece debajo del botón.') }
+  }
+
+  if (!supabase) return <main className="app-shell"><header className="topbar"><a className="brand" href="#"><span className="brand-mark">c<span>·</span>b</span><span>chocolate <b>brasil</b></span></a></header><section className="panel"><h2>Falta conectar la base de datos</h2><p>La aplicación todavía no tiene configuradas las variables de Supabase en Netlify.</p></section></main>
+
+  if (authLoading) return <main className="app-shell"><div className="panel"><h2>Preparando tu viaje…</h2></div></main>
+
+  if (!trip) return (
+    <main className="app-shell access-shell">
+      <header className="topbar"><a className="brand" href="#"><span className="brand-mark">c<span>·</span>b</span><span>chocolate <b>brasil</b></span></a><div className="trip-pill">☀ VIAJE COMPARTIDO</div></header>
+      <section className="hero"><div className="hero-copy"><div className="eyebrow">☀ FLORIANÓPOLIS · BRASIL</div><h1>Vacaciones lindas.<br/><em>Cuentas claras.</em></h1><p>Todos los gastos del viaje, en un solo lugar. Cada viajero desde su propio celular.</p></div><div className="hero-art"><div className="art-sun"/><div className="art-palm palm-left"><i/><b/><b/><b/></div><div className="art-palm palm-right"><i/><b/><b/><b/></div><div className="art-sea"/><div className="art-sand"/><div className="art-umbrella"><i/><b/></div><div className="art-coconut">🥥</div></div></section>
+      <section className="panel access-panel">
+        {inviteCode ? <><span className="section-kicker">TE INVITARON A COMPARTIR</span><h2>Sumate al viaje 🌴</h2><p className="panel-intro">Ingresá tu nombre para entrar al grupo y ver los gastos compartidos.</p><form className="expense-form" onSubmit={joinTrip}><label>Tu nombre<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Ej. Ana" maxLength="40" required/></label><button className="primary-button" disabled={busy}>{busy ? 'Ingresando…' : 'Entrar al viaje →'}</button></form></> :
+        <><span className="section-kicker">UN VIAJE, UN EQUIPO</span><h2>Empecemos a compartir ☀️</h2><p className="panel-intro">Creá el viaje y después compartí el enlace con los demás viajeros.</p><form className="expense-form" onSubmit={createTrip}><label>Nombre del viaje<input value={tripName} onChange={(e) => setTripName(e.target.value)} maxLength="80" required/></label><label>Tu nombre<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Ej. Ana" maxLength="40" required/></label><button className="primary-button" disabled={busy}>{busy ? 'Creando…' : 'Crear viaje y obtener invitación →'}</button></form><div className="access-divider">¿Ya te pasaron un enlace?</div><form className="expense-form" onSubmit={joinTrip}><label>Código de invitación<input value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} placeholder="Pegá el código del enlace"/></label><button className="secondary-button" disabled={busy || !inviteCode.trim()}>Sumarme a un viaje</button></form></>}
+        {error && <div className="notice error-notice" role="alert">{error}</div>}
+        {inviteLink && <div className="invite-created"><strong>¡Tu viaje ya está creado!</strong><p>Compartí este enlace con todos los viajeros:</p><input readOnly value={inviteLink}/><button className="primary-button" onClick={copyInvite}>Copiar enlace de invitación</button></div>}
+      </section>
+      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL · VIAJAR ES COMPARTIR</span></footer>
+    </main>
+  )
 
   return (
     <main className="app-shell">
-      <div className="sun sun-one" /><div className="sun sun-two" />
-      <header className="topbar">
-        <a className="brand" href="#"><span className="brand-mark">c<span>·</span>b</span><span>chocolate <b>brasil</b></span></a>
-        <div className="trip-pill"><span className="live-dot" /> VIAJE COMPARTIDO</div>
-      </header>
-
-      <section className="hero">
-        <div className="hero-copy">
-          <div className="eyebrow"><span>☀</span> FLORIANÓPOLIS · BRASIL</div>
-          <h1>Vacaciones lindas.<br /><em>Cuentas claras.</em></h1>
-          <p>Todos los gastos del viaje, en un solo lugar. Sin calculadora, sin discusiones y sin perder tiempo.</p>
-          <div className="hero-meta"><span>🌊</span> Un viaje, un equipo, todo compartido.</div>
-        </div>
-        <div className="hero-art" aria-label="Ilustración tropical de playa">
-          <div className="art-sun" />
-          <div className="art-palm palm-left"><i /><b /><b /><b /></div>
-          <div className="art-palm palm-right"><i /><b /><b /><b /></div>
-          <div className="art-sea" /><div className="art-sand" />
-          <div className="art-umbrella"><i /><b /></div>
-          <div className="art-coconut">🥥</div>
-          <div className="art-wave">〰 〰 〰</div>
-        </div>
-      </section>
-
-      <section className="summary-grid">
-        <article className="summary-card total-card">
-          <span className="card-kicker">GASTOS DEL GRUPO</span>
-          <div className="summary-number">{money(totalSpent)}</div>
-          <div className="summary-foot"><span className="mini-icon">🧾</span> {expenses.length} gastos registrados</div>
-        </article>
-        <article className="summary-card average-card">
-          <span className="card-kicker">PROMEDIO POR PERSONA</span>
-          <div className="summary-number">{money(average)}</div>
-          <div className="summary-foot"><span className="mini-icon">🌴</span> Entre {people.length} viajeros</div>
-        </article>
-        <article className="summary-card people-card">
-          <span className="card-kicker">EL GRUPO</span>
-          <div className="avatar-stack">{people.map((person) => <span className={`avatar avatar-${person.color}`} key={person.id}>{person.emoji}</span>)}</div>
-          <div className="summary-foot">{people.length} personas compartiendo</div>
-        </article>
-      </section>
-
+      <div className="sun sun-one"/><div className="sun sun-two"/>
+      <header className="topbar"><a className="brand" href="#"><span className="brand-mark">c<span>·</span>b</span><span>chocolate <b>brasil</b></span></a><div className="trip-pill"><span className="live-dot"/> VIAJE COMPARTIDO</div></header>
+      <section className="hero"><div className="hero-copy"><div className="eyebrow"><span>☀</span> {trip.name.toUpperCase()}</div><h1>Vacaciones lindas.<br/><em>Cuentas claras.</em></h1><p>Todos los gastos del viaje, en un solo lugar. Sin calculadora, sin discusiones y sin perder tiempo.</p><div className="hero-meta">🌊 Un viaje, un equipo, todo compartido.</div></div><div className="hero-art"><div className="art-sun"/><div className="art-palm palm-left"><i/><b/><b/><b/></div><div className="art-palm palm-right"><i/><b/><b/><b/></div><div className="art-sea"/><div className="art-sand"/><div className="art-umbrella"><i/><b/></div><div className="art-coconut">🥥</div><div className="art-wave">〰 〰 〰</div></div></section>
+      <section className="summary-grid"><article className="summary-card total-card"><span className="card-kicker">GASTOS DEL GRUPO</span><div className="summary-number">{money(totalSpent)}</div><div className="summary-foot">🧾 {expenses.length} gastos registrados</div></article><article className="summary-card average-card"><span className="card-kicker">PROMEDIO POR PERSONA</span><div className="summary-number">{money(people.length ? Math.round(totalSpent / people.length) : 0)}</div><div className="summary-foot">🌴 Entre {people.length} viajeros</div></article><article className="summary-card people-card"><span className="card-kicker">EL GRUPO</span><div className="avatar-stack">{people.map((p,i)=><span className={`avatar avatar-${colors[i % colors.length]}`} key={p.id}>{icons[i % icons.length]}</span>)}</div><div className="summary-foot">{people.length} personas compartiendo</div></article></section>
       {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Cerrar">×</button></div>}
-
+      {error && <div className="notice error-notice" role="alert">{error}<button onClick={() => setError('')} aria-label="Cerrar">×</button></div>}
       <section className="content-grid">
-        <div className="panel expenses-panel">
-          <div className="panel-heading">
-            <div><span className="section-kicker">EL DÍA A DÍA</span><h2>Gastos del viaje <span className="heading-spark">✳</span></h2></div>
-            <button className="primary-button" onClick={() => setShowForm((value) => !value)}>{showForm ? 'Cerrar' : '+ Cargar gasto'}</button>
-          </div>
-
-          {showForm && <form className="expense-form" onSubmit={addExpense}>
-            <label>¿En qué gastaron?<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ej. Cena en la playa" autoFocus /></label>
-            <div className="form-row">
-              <label>Importe (R$)<input type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="25000" /></label>
-              <label>Categoría<select value={category} onChange={(event) => setCategory(event.target.value)}><option>Comida</option><option>Playa</option><option>Traslados</option><option>Compras</option></select></label>
-            </div>
-            <label>¿Quién pagó?<select value={payer} onChange={(event) => setPayer(event.target.value)}>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
-            <div className="share-select"><span className="field-title">¿Quiénes comparten este gasto?</span><div className="people-chips">{people.map((person) => <button type="button" key={person.id} className={selected.includes(person.id) ? 'person-chip selected' : 'person-chip'} onClick={() => togglePerson(person.id)}>{person.emoji} {person.name}<span>{selected.includes(person.id) ? '✓' : '+'}</span></button>)}</div></div>
-            <button className="primary-button submit-button" type="submit">Guardar gasto <span>→</span></button>
-          </form>}
-
-          <div className="expense-list">
-            {expenses.map((expense) => {
-              const paidBy = people.find((person) => person.id === expense.paidBy)
-              return <article className="expense-row" key={expense.id}>
-                <div className="expense-icon">{expense.icon}</div>
-                <div className="expense-description"><strong>{expense.title}</strong><span>{expense.category} · {expense.date}</span></div>
-                <div className="expense-payer"><span>Pagó</span><strong>{paidBy?.name ?? '—'}</strong></div>
-                <div className="expense-amount">{money(expense.amount)}</div>
-              </article>
-            })}
-          </div>
-          <div className="panel-bottom-note">Cada gasto se divide únicamente entre las personas seleccionadas. <span>♡</span></div>
+        <div className="panel expenses-panel"><div className="panel-heading"><div><span className="section-kicker">EL DÍA A DÍA</span><h2>Gastos del viaje ✳</h2></div><button className="primary-button" onClick={() => setShowForm((v)=>!v)}>{showForm?'Cerrar':'+ Cargar gasto'}</button></div>
+          {showForm && <form className="expense-form" onSubmit={addExpense}><label>¿En qué gastaron?<input value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="Ej. Cena en la playa" maxLength="120" required/></label><div className="form-row"><label>Importe (R$)<input type="number" min="0.01" step="0.01" value={amount} onChange={(e)=>setAmount(e.target.value)} placeholder="185,50" required/></label><label>Categoría<select value={category} onChange={(e)=>setCategory(e.target.value)}><option>Comida</option><option>Playa</option><option>Traslados</option><option>Compras</option><option>Alojamiento</option><option>Otros</option></select></label></div><div className="form-row"><label>¿Quién pagó?<select value={payer} onChange={(e)=>setPayer(e.target.value)} required>{people.map((p)=><option key={p.id} value={p.id}>{p.display_name}</option>)}</select></label><label>Fecha<input type="date" value={expenseDate} onChange={(e)=>setExpenseDate(e.target.value)}/></label></div><div className="share-select"><span className="field-title">¿Quiénes comparten este gasto?</span><div className="people-chips">{people.map((p,i)=><button type="button" key={p.id} className={selected.includes(p.id)?'person-chip selected':'person-chip'} onClick={()=>togglePerson(p.id)}>{icons[i%icons.length]} {p.display_name}<span>{selected.includes(p.id)?'✓':'+'}</span></button>)}</div></div><button className="primary-button submit-button" disabled={busy}>{busy?'Guardando…':'Guardar gasto →'}</button></form>}
+          <div className="expense-list">{expenses.map((e)=>{const paid=people.find((p)=>p.id===e.paid_by);const date=new Date(e.expense_date+'T12:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit'});return <article className="expense-row" key={e.id}><div className="expense-icon">{e.category==='Playa'?'🏖️':e.category==='Comida'?'🥥':e.category==='Compras'?'🍍':e.category==='Traslados'?'🚙':e.category==='Alojamiento'?'🏡':'🧾'}</div><div className="expense-description"><strong>{e.title}</strong><span>{e.category} · {date}</span></div><div className="expense-payer"><span>Pagó</span><strong>{paid?.display_name||'—'}</strong></div><div className="expense-amount">{money(Number(e.amount_cents))}</div></article>})}</div>
+          {!expenses.length && <div className="all-settled">Todavía no hay gastos. ¡Cargá el primero! 🌴</div>}<div className="panel-bottom-note">Cada gasto se divide únicamente entre las personas seleccionadas. ♡</div>
         </div>
-
-        <aside className="panel balance-panel">
-          <div className="panel-heading balance-heading"><div><span className="section-kicker">TODO EN ORDEN</span><h2>¿Cómo vamos?</h2></div><span className="balance-stamp">R$ / $</span></div>
-          <p className="panel-intro">Lo que puso cada uno y lo que le corresponde pagar.</p>
-          <div className="balance-list">{balances.map((person) => {
-            const balance = person.balance
-            return <div className="balance-person" key={person.id}>
-              <div className={`avatar avatar-${person.color}`}>{person.emoji}</div>
-              <div className="balance-info"><strong>{person.name}</strong><div className="balance-bar"><i style={{ width: `${Math.max(5, totals[person.id].paid / maxPaid * 100)}%` }} /></div><span>Pagó {money(totals[person.id].paid)}</span></div>
-              <div className={balance >= 0 ? 'balance-value positive' : 'balance-value negative'}><strong>{balance >= 0 ? '+' : '−'}{money(Math.abs(balance))}</strong><span>{balance >= 0 ? 'A favor' : 'Debe'}</span></div>
-            </div>
-          })}</div>
-          <div className="settlement-box"><span className="settlement-icon">🤝</span><div><strong>Cómo saldar las cuentas</strong><p>La app compensa los saldos para que haya la menor cantidad de transferencias posible.</p></div></div>
-          {settlements.length > 0 ? <div className="settlement-list">{settlements.map((transfer, index) => {
-            const from = people.find((person) => person.id === transfer.from)
-            const to = people.find((person) => person.id === transfer.to)
-            return <div className="settlement-row" key={index}><span>{from?.name} <b>→</b> {to?.name}</span><strong>{money(transfer.amount)}</strong></div>
-          })}</div> : <div className="all-settled">✨ ¡Todo está saldado!</div>}
-          <div className="balance-legend"><span><i className="legend-green" /> A favor</span><span><i className="legend-coral" /> Tiene que poner</span></div>
-        </aside>
+        <aside className="panel balance-panel"><div className="panel-heading balance-heading"><div><span className="section-kicker">TODO EN ORDEN</span><h2>¿Cómo vamos?</h2></div><span className="balance-stamp">R$ BRL</span></div><p className="panel-intro">Lo que puso cada uno y lo que le corresponde pagar.</p><div className="balance-list">{balances.map((p,i)=><div className="balance-person" key={p.id}><div className={`avatar avatar-${colors[i%colors.length]}`}>{icons[i%icons.length]}</div><div className="balance-info"><strong>{p.display_name}</strong><div className="balance-bar"><i style={{width:`${Math.max(5,p.paid/Math.max(...balances.map(x=>x.paid),1)*100)}%`}}/></div><span>Pagó {money(p.paid)}</span></div><div className={p.balance>=0?'balance-value positive':'balance-value negative'}><strong>{p.balance>=0?'+':'−'}{money(Math.abs(p.balance))}</strong><span>{p.balance>=0?'A favor':'Debe'}</span></div></div>)}</div><div className="settlement-box"><span className="settlement-icon">🤝</span><div><strong>Cómo saldar las cuentas</strong><p>La app compensa los saldos para que haya la menor cantidad de transferencias posible.</p></div></div>{settlements.length?<div className="settlement-list">{settlements.map((t,i)=><div className="settlement-row" key={i}><span>{people.find(p=>p.id===t.from)?.display_name} <b>→</b> {people.find(p=>p.id===t.to)?.display_name}</span><strong>{money(t.amount)}</strong></div>)}</div>:<div className="all-settled">✨ ¡Todo está saldado!</div>}<div className="balance-legend"><span><i className="legend-green"/> A favor</span><span><i className="legend-coral"/> Tiene que poner</span></div></aside>
       </section>
-
-      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL <b>·</b> VIAJAR ES COMPARTIR</span><span className="connection"><i /> Prototipo · datos de ejemplo</span></footer>
+      <section className="panel invite-panel"><div><span className="section-kicker">SUMÁ A LOS DEMÁS</span><h2>Compartí el viaje 🌴</h2><p className="panel-intro">Todos los que tengan el enlace pueden sumarse y ver los gastos de este grupo.</p></div><button className="primary-button" onClick={()=>{const url=new URL(window.location.href);url.search='';url.searchParams.set('join','');setInviteLink(url.toString())}}>Preparar invitación</button>{inviteLink&&<div className="invite-created"><input readOnly value={inviteLink}/><button className="primary-button" onClick={copyInvite}>Copiar enlace</button></div>}</section>
+      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL · VIAJAR ES COMPARTIR</span><span className="connection"><i/> Compartilhado em tempo real</span></footer>
     </main>
   )
 }
