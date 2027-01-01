@@ -6,9 +6,9 @@ const icons = ['👒', '🕶️', '🍉', '🌴', '🐚', '🍍', '🦩', '🌺'
 const colors = ['mint', 'blue', 'pink', 'yellow']
 const getError = (error) => error?.message || 'No pudimos completar la operación. Intentá nuevamente.'
 const activeTripKey = 'chocolate-brasil-active-trip'
-const avatarPositions = { cristian: '0% 0%', chiara: '33.333% 0%', bety: '66.667% 0%', rodri: '100% 0%', rodrigo: '100% 0%', jor: '0% 100%', guillermo: '33.333% 100%', angel: '66.667% 100%', maca: '100% 100%' }
-const getAvatarPosition = (name = '') => avatarPositions[name.trim().toLowerCase().replace('á','a').replace('é','e').replace('í','i').replace('ó','o').replace('ú','u')] || null
-const avatarStyle = (name) => { const position = getAvatarPosition(name); return position ? { '--avatar-position': position } : undefined }
+const avatarFiles = { cristian: 'cristian', chiara: 'chiara', bety: 'bety', rodri: 'rodri', rodrigo: 'rodri', jor: 'jor', guillermo: 'guillermo', angel: 'angel', maca: 'maca' }
+const getAvatarSrc = (name = '') => { const key = name.trim().toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, ''); const file = avatarFiles[key]; return file ? `/avatars/${file}.webp` : null }
+const getAvatarClass = (name = '') => `avatar-${name.trim().toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')}`
 
 export default function App() {
   const inviteFromUrl = new URLSearchParams(window.location.search).get('join') || ''
@@ -19,6 +19,7 @@ export default function App() {
   const [memberId, setMemberId] = useState('')
   const [people, setPeople] = useState([])
   const [expenses, setExpenses] = useState([])
+  const [settlementPayments, setSettlementPayments] = useState([])
   const [inviteLink, setInviteLink] = useState(localStorage.getItem('chocolate-brasil-invite-link') || '')
   const [tripName, setTripName] = useState('Florianópolis · Brasil')
   const [displayName, setDisplayName] = useState('')
@@ -61,17 +62,20 @@ export default function App() {
   }
 
   async function loadTrip(id, currentMemberId = '') {
-    const [tripResult, peopleResult, expenseResult] = await Promise.all([
+    const [tripResult, peopleResult, expenseResult, settlementResult] = await Promise.all([
       supabase.from('trips').select('id,name').eq('id', id).single(),
       supabase.from('trip_members').select('id,display_name,is_owner,user_id').eq('trip_id', id).order('created_at'),
       supabase.from('expenses').select('id,title,category,amount_cents,paid_by,created_by,expense_date,created_at,expense_shares(member_id,share_cents)').eq('trip_id', id).order('created_at', { ascending: false }),
+      supabase.from('settlement_payments').select('id,from_member_id,to_member_id,amount_cents,created_at').eq('trip_id', id).order('created_at', { ascending: false }),
     ])
     if (tripResult.error) throw tripResult.error
     if (peopleResult.error) throw peopleResult.error
     if (expenseResult.error) throw expenseResult.error
+    if (settlementResult.error) throw settlementResult.error
     setTrip(tripResult.data)
     setPeople(peopleResult.data)
     setExpenses(expenseResult.data)
+    setSettlementPayments(settlementResult.data || [])
     const mine = peopleResult.data.find((p) => p.user_id === session?.user?.id)
     setMemberId(currentMemberId || mine?.id || '')
     if (peopleResult.data.length) {
@@ -204,6 +208,7 @@ export default function App() {
     const channel = supabase.channel('trip-' + tripId)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter: 'trip_id=eq.' + tripId }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expense_shares', filter: 'trip_id=eq.' + tripId }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'settlement_payments', filter: 'trip_id=eq.' + tripId }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: 'trip_id=eq.' + tripId }, refresh)
       .subscribe()
     return () => { supabase.removeChannel(channel) }
@@ -218,7 +223,11 @@ export default function App() {
     return result
   }, [people, expenses])
   const totalSpent = expenses.reduce((sum, e) => sum + Number(e.amount_cents), 0)
-  const balances = people.map((p) => ({ ...p, paid: totals[p.id]?.paid || 0, balance: (totals[p.id]?.paid || 0) - (totals[p.id]?.share || 0) }))
+  const balances = people.map((p) => {
+    const sent = settlementPayments.filter((payment) => payment.from_member_id === p.id).reduce((sum, payment) => sum + Number(payment.amount_cents), 0)
+    const received = settlementPayments.filter((payment) => payment.to_member_id === p.id).reduce((sum, payment) => sum + Number(payment.amount_cents), 0)
+    return { ...p, paid: totals[p.id]?.paid || 0, balance: (totals[p.id]?.paid || 0) - (totals[p.id]?.share || 0) + sent - received }
+  })
   const settlements = (() => {
     const creditors = balances.filter((p) => p.balance > 0).map((p) => ({ id: p.id, amount: p.balance }))
     const debtors = balances.filter((p) => p.balance < 0).map((p) => ({ id: p.id, amount: -p.balance }))
@@ -232,6 +241,23 @@ export default function App() {
     }
     return transfers
   })()
+
+  async function markSettled(transfer) {
+    if (busy) return
+    setBusy(true); setError('')
+    try {
+      const { error: paymentError } = await supabase.rpc('mark_settlement_paid', {
+        p_trip_id: tripId,
+        p_from_member_id: transfer.from,
+        p_to_member_id: transfer.to,
+        p_amount_cents: transfer.amount,
+      })
+      if (paymentError) throw paymentError
+      await loadTrip(tripId, memberId)
+      setNotice('¡Pago saldado! Los saldos de todo el grupo se actualizaron.')
+    } catch (e) { setError(getError(e)); await loadTrip(tripId, memberId).catch(() => {}) }
+    finally { setBusy(false) }
+  }
 
   async function addGuest(event) {
     event.preventDefault()
