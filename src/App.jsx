@@ -187,7 +187,7 @@ export default function App() {
         </aside>
       </section>
 
-      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL <b>·</b> VIAJAR ES COMPARTIR</span><span className={isSupabaseConfigured ? 'connection connected' : 'connection'}><i /> Prototipo · datos de ejemplo</span></footer>
+      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL <b>·</b> VIAJAR ES COMPARTIR</span><span className="connection"><i /> Prototipo · datos de ejemplo</span></footer>
     </main>
   )
 }
