@@ -142,6 +142,17 @@ export default function App() {
     setSelected((current) => current.includes(id) ? current.filter((x) => x !== id) : [...current, id])
   }
 
+  useEffect(() => {
+    if (!session || !tripId || !supabase) return
+    const refresh = () => loadTrip(tripId, memberId).catch((e) => setError(getError(e)))
+    const channel = supabase.channel('trip-' + tripId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter: 'trip_id=eq.' + tripId }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expense_shares', filter: 'trip_id=eq.' + tripId }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: 'trip_id=eq.' + tripId }, refresh)
+      .subscribe()
+    return () => { supabase.removeChannel(channel) }
+  }, [session?.user?.id, tripId, memberId])
+
   const totals = useMemo(() => {
     const result = Object.fromEntries(people.map((p) => [p.id, { paid: 0, share: 0 }]))
     expenses.forEach((expense) => {
