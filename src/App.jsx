@@ -24,6 +24,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showForm, setShowForm] = useState(false)
+  const [editingExpense, setEditingExpense] = useState(null)
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
   const [payer, setPayer] = useState('')
@@ -57,7 +58,7 @@ export default function App() {
     const [tripResult, peopleResult, expenseResult] = await Promise.all([
       supabase.from('trips').select('id,name').eq('id', id).single(),
       supabase.from('trip_members').select('id,display_name,is_owner,user_id').eq('trip_id', id).order('created_at'),
-      supabase.from('expenses').select('id,title,category,amount_cents,paid_by,expense_date,created_at,expense_shares(member_id,share_cents)').eq('trip_id', id).order('created_at', { ascending: false }),
+      supabase.from('expenses').select('id,title,category,amount_cents,paid_by,created_by,expense_date,created_at,expense_shares(member_id,share_cents)').eq('trip_id', id).order('created_at', { ascending: false }),
     ])
     if (tripResult.error) throw tripResult.error
     if (peopleResult.error) throw peopleResult.error
@@ -138,6 +139,55 @@ export default function App() {
     } catch (e) { setError(getError(e)) } finally { setBusy(false) }
   }
 
+  function startEdit(expense) {
+    setEditingExpense(expense.id)
+    setTitle(expense.title)
+    setAmount((Number(expense.amount_cents) / 100).toFixed(2))
+    setCategory(expense.category || 'Otros')
+    setPayer(expense.paid_by)
+    setExpenseDate(expense.expense_date)
+    setSelected((expense.expense_shares || []).map((share) => share.member_id))
+    setShowForm(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function saveExpenseEdit(event) {
+    event.preventDefault()
+    setBusy(true); setError('')
+    const cents = Math.round(Number(amount) * 100)
+    if (!title.trim() || !Number.isSafeInteger(cents) || cents <= 0 || !payer || selected.length === 0) {
+      setError('Completá el concepto, un importe válido, quién pagó y al menos una persona que comparta.')
+      setBusy(false); return
+    }
+    try {
+      const { error: updateError } = await supabase.from('expenses').update({
+        title: title.trim(), category, amount_cents: cents, paid_by: payer, expense_date: expenseDate,
+      }).eq('id', editingExpense)
+      if (updateError) throw updateError
+      const { error: deleteSharesError } = await supabase.from('expense_shares').delete().eq('expense_id', editingExpense)
+      if (deleteSharesError) throw deleteSharesError
+      const base = Math.floor(cents / selected.length)
+      const remainder = cents % selected.length
+      const shares = selected.map((id, index) => ({ expense_id: editingExpense, trip_id: tripId, member_id: id, share_cents: base + (index < remainder ? 1 : 0) }))
+      const { error: shareError } = await supabase.from('expense_shares').insert(shares)
+      if (shareError) throw shareError
+      await loadTrip(tripId, memberId)
+      setEditingExpense(null); setTitle(''); setAmount(''); setShowForm(false)
+      setNotice('Gasto actualizado. Los saldos se recalcularon.')
+    } catch (e) { setError(getError(e)) } finally { setBusy(false) }
+  }
+
+  async function deleteExpense(expense) {
+    if (!window.confirm('¿Eliminar el gasto "' + expense.title + '"? Esta acción no se puede deshacer.')) return
+    setBusy(true); setError('')
+    try {
+      const { error: deleteError } = await supabase.from('expenses').delete().eq('id', expense.id)
+      if (deleteError) throw deleteError
+      await loadTrip(tripId, memberId)
+      setNotice('Gasto eliminado y saldos recalculados.')
+    } catch (e) { setError(getError(e)) } finally { setBusy(false) }
+  }
+
   function togglePerson(id) {
     setSelected((current) => current.includes(id) ? current.filter((x) => x !== id) : [...current, id])
   }
@@ -209,9 +259,9 @@ export default function App() {
       {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Cerrar">×</button></div>}
       {error && <div className="notice error-notice" role="alert">{error}<button onClick={() => setError('')} aria-label="Cerrar">×</button></div>}
       <section className="content-grid">
-        <div className="panel expenses-panel"><div className="panel-heading"><div><span className="section-kicker">EL DÍA A DÍA</span><h2>Gastos del viaje ✳</h2></div><button className="primary-button" onClick={() => setShowForm((v)=>!v)}>{showForm?'Cerrar':'+ Cargar gasto'}</button></div>
-          {showForm && <form className="expense-form" onSubmit={addExpense}><label>¿En qué gastaron?<input value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="Ej. Cena en la playa" maxLength="120" required/></label><div className="form-row"><label>Importe (R$)<input type="number" min="0.01" step="0.01" value={amount} onChange={(e)=>setAmount(e.target.value)} placeholder="185,50" required/></label><label>Categoría<select value={category} onChange={(e)=>setCategory(e.target.value)}><option>Comida</option><option>Playa</option><option>Traslados</option><option>Compras</option><option>Alojamiento</option><option>Otros</option></select></label></div><div className="form-row"><label>¿Quién pagó?<select value={payer} onChange={(e)=>setPayer(e.target.value)} required>{people.map((p)=><option key={p.id} value={p.id}>{p.display_name}</option>)}</select></label><label>Fecha<input type="date" value={expenseDate} onChange={(e)=>setExpenseDate(e.target.value)}/></label></div><div className="share-select"><span className="field-title">¿Quiénes comparten este gasto?</span><div className="people-chips">{people.map((p,i)=><button type="button" key={p.id} className={selected.includes(p.id)?'person-chip selected':'person-chip'} onClick={()=>togglePerson(p.id)}>{icons[i%icons.length]} {p.display_name}<span>{selected.includes(p.id)?'✓':'+'}</span></button>)}</div></div><button className="primary-button submit-button" disabled={busy}>{busy?'Guardando…':'Guardar gasto →'}</button></form>}
-          <div className="expense-list">{expenses.map((e)=>{const paid=people.find((p)=>p.id===e.paid_by);const date=new Date(e.expense_date+'T12:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit'});return <article className="expense-row" key={e.id}><div className="expense-icon">{e.category==='Playa'?'🏖️':e.category==='Comida'?'🥥':e.category==='Compras'?'🍍':e.category==='Traslados'?'🚙':e.category==='Alojamiento'?'🏡':'🧾'}</div><div className="expense-description"><strong>{e.title}</strong><span>{e.category} · {date}</span></div><div className="expense-payer"><span>Pagó</span><strong>{paid?.display_name||'—'}</strong></div><div className="expense-amount">{money(Number(e.amount_cents))}</div></article>})}</div>
+        <div className="panel expenses-panel"><div className="panel-heading"><div><span className="section-kicker">EL DÍA A DÍA</span><h2>Gastos del viaje ✳</h2></div><button className="primary-button" onClick={() => { setEditingExpense(null); setTitle(''); setAmount(''); setSelected(people.map(p=>p.id)); setShowForm((v)=>!v) }}>{showForm?'Cerrar':'+ Cargar gasto'}</button></div>
+          {(showForm || editingExpense) && <form className="expense-form" onSubmit={editingExpense ? saveExpenseEdit : addExpense}><strong className="form-heading">{editingExpense ? 'Editar gasto' : 'Nuevo gasto'}</strong><label>¿En qué gastaron?<input value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="Ej. Cena en la playa" maxLength="120" required/></label><div className="form-row"><label>Importe (R$)<input type="number" min="0.01" step="0.01" value={amount} onChange={(e)=>setAmount(e.target.value)} placeholder="185,50" required/></label><label>Categoría<select value={category} onChange={(e)=>setCategory(e.target.value)}><option>Comida</option><option>Playa</option><option>Traslados</option><option>Compras</option><option>Alojamiento</option><option>Otros</option></select></label></div><div className="form-row"><label>¿Quién pagó?<select value={payer} onChange={(e)=>setPayer(e.target.value)} required>{people.map((p)=><option key={p.id} value={p.id}>{p.display_name}</option>)}</select></label><label>Fecha<input type="date" value={expenseDate} onChange={(e)=>setExpenseDate(e.target.value)}/></label></div><div className="share-select"><span className="field-title">¿Quiénes comparten este gasto?</span><div className="people-chips">{people.map((p,i)=><button type="button" key={p.id} className={selected.includes(p.id)?'person-chip selected':'person-chip'} onClick={()=>togglePerson(p.id)}>{icons[i%icons.length]} {p.display_name}<span>{selected.includes(p.id)?'✓':'+'}</span></button>)}</div></div><button className="primary-button submit-button" disabled={busy}>{busy?'Guardando…':editingExpense?'Guardar cambios →':'Guardar gasto →'}</button>{editingExpense && <button type="button" className="secondary-button" onClick={()=>{setEditingExpense(null);setTitle('');setAmount('')}}>Cancelar edición</button>}</form>}
+          <div className="expense-list">{expenses.map((e)=>{const paid=people.find((p)=>p.id===e.paid_by);const date=new Date(e.expense_date+'T12:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit'});return <article className="expense-row" key={e.id}><div className="expense-icon">{e.category==='Playa'?'🏖️':e.category==='Comida'?'🥥':e.category==='Compras'?'🍍':e.category==='Traslados'?'🚙':e.category==='Alojamiento'?'🏡':'🧾'}</div><div className="expense-description"><strong>{e.title}</strong><span>{e.category} · {date}</span></div><div className="expense-payer"><span>Pagó</span><strong>{paid?.display_name||'—'}</strong></div><div className="expense-amount">{money(Number(e.amount_cents))}</div>{(e.created_by===session?.user?.id || people.some(p=>p.id===memberId && p.is_owner)) && <div className="expense-actions"><button type="button" onClick={()=>startEdit(e)} aria-label={'Editar '+e.title}>Editar</button><button type="button" className="delete-expense" onClick={()=>deleteExpense(e)} aria-label={'Eliminar '+e.title}>Eliminar</button></div>}</article>})}</div>
           {!expenses.length && <div className="all-settled">Todavía no hay gastos. ¡Cargá el primero! 🌴</div>}<div className="panel-bottom-note">Cada gasto se divide únicamente entre las personas seleccionadas. ♡</div>
         </div>
         <aside className="panel balance-panel"><div className="panel-heading balance-heading"><div><span className="section-kicker">TODO EN ORDEN</span><h2>¿Cómo vamos?</h2></div><span className="balance-stamp">R$ BRL</span></div><p className="panel-intro">Lo que puso cada uno y lo que le corresponde pagar.</p><div className="balance-list">{balances.map((p,i)=><div className="balance-person" key={p.id}><div className={`avatar avatar-${colors[i%colors.length]}`}>{icons[i%icons.length]}</div><div className="balance-info"><strong>{p.display_name}</strong><div className="balance-bar"><i style={{width:`${Math.max(5,p.paid/Math.max(...balances.map(x=>x.paid),1)*100)}%`}}/></div><span>Pagó {money(p.paid)}</span></div><div className={p.balance>=0?'balance-value positive':'balance-value negative'}><strong>{p.balance>=0?'+':'−'}{money(Math.abs(p.balance))}</strong><span>{p.balance>=0?'A favor':'Debe'}</span></div></div>)}</div><div className="settlement-box"><span className="settlement-icon">🤝</span><div><strong>Cómo saldar las cuentas</strong><p>La app compensa los saldos para que haya la menor cantidad de transferencias posible.</p></div></div>{settlements.length?<div className="settlement-list">{settlements.map((t,i)=><div className="settlement-row" key={i}><span>{people.find(p=>p.id===t.from)?.display_name} <b>→</b> {people.find(p=>p.id===t.to)?.display_name}</span><strong>{money(t.amount)}</strong></div>)}</div>:<div className="all-settled">✨ ¡Todo está saldado!</div>}<div className="balance-legend"><span><i className="legend-green"/> A favor</span><span><i className="legend-coral"/> Tiene que poner</span></div></aside>
