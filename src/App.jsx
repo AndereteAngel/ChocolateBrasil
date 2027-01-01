@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { isSupabaseConfigured } from './lib/supabase'
 
 const initialPeople = [
   { id: 'ana', name: 'Ana', emoji: '👒', color: 'mint' },
@@ -9,12 +8,12 @@ const initialPeople = [
 ]
 
 const initialExpenses = [
-  { id: 1, title: 'Almuerzo frente al mar', category: 'Comida', icon: '🥥', amount: 68500, paidBy: 'ana', sharedBy: ['ana', 'marcos', 'sofi', 'leo'], date: 'Hoy' },
-  { id: 2, title: 'Sombrilla y reposeras', category: 'Playa', icon: '🏖️', amount: 24000, paidBy: 'marcos', sharedBy: ['ana', 'marcos', 'sofi', 'leo'], date: 'Hoy' },
-  { id: 3, title: 'Supermercado', category: 'Compras', icon: '🍍', amount: 38200, paidBy: 'sofi', sharedBy: ['ana', 'sofi', 'leo'], date: 'Ayer' },
+  { id: 1, title: 'Almuerzo frente al mar', category: 'Comida', icon: '🥥', amount: 185, paidBy: 'ana', sharedBy: ['ana', 'marcos', 'sofi', 'leo'], date: 'Hoy' },
+  { id: 2, title: 'Sombrilla y reposeras', category: 'Playa', icon: '🏖️', amount: 72, paidBy: 'marcos', sharedBy: ['ana', 'marcos', 'sofi', 'leo'], date: 'Hoy' },
+  { id: 3, title: 'Supermercado', category: 'Compras', icon: '🍍', amount: 125, paidBy: 'sofi', sharedBy: ['ana', 'sofi', 'leo'], date: 'Ayer' },
 ]
 
-const money = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(value)
+const money = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(value)
 
 export default function App() {
   const [people, setPeople] = useState(initialPeople)
@@ -145,7 +144,7 @@ export default function App() {
           {showForm && <form className="expense-form" onSubmit={addExpense}>
             <label>¿En qué gastaron?<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ej. Cena en la playa" autoFocus /></label>
             <div className="form-row">
-              <label>Importe (ARS)<input type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="25000" /></label>
+              <label>Importe (R$)<input type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="25000" /></label>
               <label>Categoría<select value={category} onChange={(event) => setCategory(event.target.value)}><option>Comida</option><option>Playa</option><option>Traslados</option><option>Compras</option></select></label>
             </div>
             <label>¿Quién pagó?<select value={payer} onChange={(event) => setPayer(event.target.value)}>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
@@ -188,7 +187,7 @@ export default function App() {
         </aside>
       </section>
 
-      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL <b>·</b> VIAJAR ES COMPARTIR</span><span className={isSupabaseConfigured ? 'connection connected' : 'connection'}><i /> {isSupabaseConfigured ? 'Conexión lista para configurar' : 'Modo de diseño'}</span></footer>
+      <footer className="footer"><span>feito com ☀ no Brasil</span><span>CHOCOLATE BRASIL <b>·</b> VIAJAR ES COMPARTIR</span><span className={isSupabaseConfigured ? 'connection connected' : 'connection'}><i /> Prototipo · datos de ejemplo</span></footer>
     </main>
   )
 }
