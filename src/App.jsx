@@ -31,9 +31,10 @@ export default function App() {
     const result = Object.fromEntries(people.map((person) => [person.id, { paid: 0, share: 0 }]))
     expenses.forEach((expense) => {
       if (result[expense.paidBy]) result[expense.paidBy].paid += expense.amount
-      const part = expense.amount / expense.sharedBy.length
-      expense.sharedBy.forEach((id) => {
-        if (result[id]) result[id].share += part
+      const basePart = Math.floor(expense.amount / expense.sharedBy.length)
+      const remainder = expense.amount % expense.sharedBy.length
+      expense.sharedBy.forEach((id, index) => {
+        if (result[id]) result[id].share += basePart + (index < remainder ? 1 : 0)
       })
     })
     return result
@@ -42,6 +43,22 @@ export default function App() {
   const totalSpent = expenses.reduce((sum, expense) => sum + expense.amount, 0)
   const average = people.length ? totalSpent / people.length : 0
   const balances = people.map((person) => ({ ...person, balance: totals[person.id].paid - totals[person.id].share }))
+  const settlements = (() => {
+    const creditors = balances.filter((person) => person.balance > 0).map((person) => ({ id: person.id, amount: person.balance }))
+    const debtors = balances.filter((person) => person.balance < 0).map((person) => ({ id: person.id, amount: Math.abs(person.balance) }))
+    const transfers = []
+    let creditorIndex = 0
+    let debtorIndex = 0
+    while (creditorIndex < creditors.length && debtorIndex < debtors.length) {
+      const amount = Math.min(creditors[creditorIndex].amount, debtors[debtorIndex].amount)
+      if (amount > 0) transfers.push({ from: debtors[debtorIndex].id, to: creditors[creditorIndex].id, amount })
+      creditors[creditorIndex].amount -= amount
+      debtors[debtorIndex].amount -= amount
+      if (creditors[creditorIndex].amount === 0) creditorIndex += 1
+      if (debtors[debtorIndex].amount === 0) debtorIndex += 1
+    }
+    return transfers
+  })()
   const maxPaid = Math.max(...people.map((person) => totals[person.id].paid), 1)
 
   function addExpense(event) {
@@ -161,7 +178,12 @@ export default function App() {
               <div className={balance >= 0 ? 'balance-value positive' : 'balance-value negative'}><strong>{balance >= 0 ? '+' : '−'}{money(Math.abs(balance))}</strong><span>{balance >= 0 ? 'A favor' : 'Debe'}</span></div>
             </div>
           })}</div>
-          <div className="settlement-box"><span className="settlement-icon">🤝</span><div><strong>Balance del grupo</strong><p>Los saldos muestran cuánto puso cada uno menos su parte de los gastos.</p></div></div>
+          <div className="settlement-box"><span className="settlement-icon">🤝</span><div><strong>Cómo saldar las cuentas</strong><p>La app compensa los saldos para que haya la menor cantidad de transferencias posible.</p></div></div>
+          {settlements.length > 0 ? <div className="settlement-list">{settlements.map((transfer, index) => {
+            const from = people.find((person) => person.id === transfer.from)
+            const to = people.find((person) => person.id === transfer.to)
+            return <div className="settlement-row" key={index}><span>{from?.name} <b>→</b> {to?.name}</span><strong>{money(transfer.amount)}</strong></div>
+          })}</div> : <div className="all-settled">✨ ¡Todo está saldado!</div>}
           <div className="balance-legend"><span><i className="legend-green" /> A favor</span><span><i className="legend-coral" /> Tiene que poner</span></div>
         </aside>
       </section>
