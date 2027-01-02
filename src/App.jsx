@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
 
 const money = (cents = 0) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)
@@ -12,7 +12,10 @@ const getAvatarPosition = (name = '') => avatarPositions[normalizeName(name)] ||
 const avatarStyle = (name) => { const position = getAvatarPosition(name); return position ? { '--avatar-position': position } : undefined }
 
 export default function App() {
-  const inviteFromUrl = new URLSearchParams(window.location.search).get('join') || ''
+  const urlParams = new URLSearchParams(window.location.search)
+  const inviteFromUrl = urlParams.get('join') || ''
+  const recoveryFromUrl = urlParams.get('recover') || ''
+  const autoRecoveryAttempted = useRef(false)
   const [session, setSession] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [tripId, setTripId] = useState(localStorage.getItem(activeTripKey) || '')
@@ -135,6 +138,34 @@ export default function App() {
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (authLoading || tripId || !recoveryFromUrl || autoRecoveryAttempted.current || !supabase) return
+    autoRecoveryAttempted.current = true
+    let cancelled = false
+    async function recoverAutomatically() {
+      setBusy(true)
+      setError('')
+      try {
+        await ensureSession()
+        const { data, error: recoveryError } = await supabase.rpc('claim_trip_recovery', { p_token: recoveryFromUrl })
+        if (recoveryError) throw recoveryError
+        const recovered = Array.isArray(data) ? data[0] : data
+        if (!recovered?.trip_id || !recovered?.member_id) throw new Error('No se pudo abrir el viaje original.')
+        if (cancelled) return
+        await loadTrip(recovered.trip_id, recovered.member_id)
+        setNotice('¡Bienvenido de nuevo! Tu viaje original está listo.')
+      } catch (e) {
+        if (!cancelled) setError(getError(e))
+      } finally {
+        if (!cancelled) setBusy(false)
+      }
+    }
+    recoverAutomatically()
+    return () => { cancelled = true }
+    // El enlace de recuperación se procesa una sola vez al abrir la página.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, tripId, recoveryFromUrl])
 
   async function createTrip(event) {
     event.preventDefault(); setBusy(true); setError('')
@@ -338,11 +369,6 @@ export default function App() {
       <section className="panel access-panel">
         {inviteCode ? <><span className="section-kicker">TE INVITARON A COMPARTIR</span><h2>Sumate al viaje 🌴</h2><p className="panel-intro">Ingresá tu nombre para entrar al grupo y ver los gastos compartidos.</p><form className="expense-form" onSubmit={joinTrip}><label>Tu nombre<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Ej. Ana" maxLength="40" required/></label><button className="primary-button" disabled={busy}>{busy ? 'Ingresando…' : 'Entrar al viaje →'}</button></form></> :
         <><span className="section-kicker">UN VIAJE, UN EQUIPO</span><h2>Empecemos a compartir ☀️</h2><p className="panel-intro">Creá el viaje y después compartí el enlace con los demás viajeros.</p><form className="expense-form" onSubmit={createTrip}><label>Nombre del viaje<input value={tripName} onChange={(e) => setTripName(e.target.value)} maxLength="80" required/></label><label>Tu nombre<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Ej. Ana" maxLength="40" required/></label><button className="primary-button" disabled={busy}>{busy ? 'Creando…' : 'Crear viaje y obtener invitación →'}</button></form><div className="access-divider">¿Ya te pasaron un enlace?</div><form className="expense-form" onSubmit={joinTrip}><label>Código de invitación<input value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} placeholder="Pegá el código del enlace"/></label><button className="secondary-button" disabled={busy || !inviteCode.trim()}>Sumarme a un viaje</button></form></>}
-        <div className="access-divider">¿Ya tenías el viaje creado y necesitás recuperar el acceso?</div>
-        <form className="expense-form" onSubmit={recoverTrip}>
-          <label>Código seguro de recuperación<input value={recoveryCode} onChange={(e) => setRecoveryCode(e.target.value)} placeholder="Pegá el código de 64 caracteres" autoComplete="off" spellCheck="false" maxLength="64" required/></label>
-          <button className="secondary-button" disabled={busy || recoveryCode.trim().length !== 64}>{busy ? 'Recuperando…' : 'Recuperar mi viaje original'}</button>
-        </form>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {inviteLink && <div className="invite-created"><strong>¡Tu viaje ya está creado!</strong><p>Compartí este enlace con todos los viajeros:</p><input readOnly value={inviteLink}/><button className="primary-button" onClick={copyInvite}>Copiar enlace de invitación</button></div>}
       </section>
