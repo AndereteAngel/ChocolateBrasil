@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './lib/supabase'
+import LocalDashboard from './LocalDashboard'
 
 const money = (cents = 0) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)
 const icons = ['👒', '🕶️', '🍉', '🌴', '🐚', '🍍', '🦩', '🌺']
@@ -289,6 +290,8 @@ export default function App() {
   if (!supabase) return <main className="app-shell"><header className="topbar"><a className="brand" href="#"><span className="brand-mark">c<span>·</span>b</span><span>chocolate <b>brasil</b></span></a></header><section className="panel"><h2>Falta conectar la base de datos</h2><p>La aplicación todavía no tiene configuradas las variables de Supabase en Netlify.</p></section></main>
 
   if (authLoading) return <main className="app-shell"><div className="panel"><h2>Preparando tu viaje…</h2></div></main>
+
+  if (!trip && !inviteCode) return <LocalDashboard />
 
   if (!trip) return (
     <main className="app-shell access-shell">
