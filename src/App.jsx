@@ -18,7 +18,7 @@ export default function App() {
   const autoRecoveryPromise = useRef(null)
   const [session, setSession] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
-  const [tripId, setTripId] = useState(localStorage.getItem(activeTripKey) || '')
+  const [tripId, setTripId] = useState(recoveryFromUrl ? '' : (localStorage.getItem(activeTripKey) || ''))
   const [trip, setTrip] = useState(null)
   const [memberId, setMemberId] = useState('')
   const [people, setPeople] = useState([])
@@ -140,7 +140,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (authLoading || tripId || !recoveryFromUrl || !supabase) return
+    if (authLoading || !recoveryFromUrl || !supabase) return
     let cancelled = false
     setBusy(true)
     setError('')
