@@ -15,7 +15,7 @@ export default function App() {
   const urlParams = new URLSearchParams(window.location.search)
   const inviteFromUrl = urlParams.get('join') || ''
   const recoveryFromUrl = urlParams.get('recover') || ''
-  const autoRecoveryAttempted = useRef(false)
+  const autoRecoveryPromise = useRef(null)
   const [session, setSession] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [tripId, setTripId] = useState(localStorage.getItem(activeTripKey) || '')
@@ -140,30 +140,36 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (authLoading || tripId || !recoveryFromUrl || autoRecoveryAttempted.current || !supabase) return
-    autoRecoveryAttempted.current = true
+    if (authLoading || tripId || !recoveryFromUrl || !supabase) return
     let cancelled = false
-    async function recoverAutomatically() {
-      setBusy(true)
-      setError('')
-      try {
+    setBusy(true)
+    setError('')
+    // React StrictMode monta, limpia y vuelve a montar los efectos en desarrollo.
+    // Compartimos una única promesa para que la limpieza del primer montaje no
+    // descarte la recuperación ni deje bloqueado el segundo intento.
+    if (!autoRecoveryPromise.current) {
+      autoRecoveryPromise.current = (async () => {
         await ensureSession()
         const { data, error: recoveryError } = await supabase.rpc('claim_trip_recovery', { p_token: recoveryFromUrl })
         if (recoveryError) throw recoveryError
         const recovered = Array.isArray(data) ? data[0] : data
         if (!recovered?.trip_id || !recovered?.member_id) throw new Error('No se pudo abrir el viaje original.')
+        return recovered
+      })()
+    }
+    autoRecoveryPromise.current
+      .then(async (recovered) => {
         if (cancelled) return
         await loadTrip(recovered.trip_id, recovered.member_id)
         setNotice('¡Bienvenido de nuevo! Tu viaje original está listo.')
-      } catch (e) {
+      })
+      .catch((e) => {
         if (!cancelled) setError(getError(e))
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) setBusy(false)
-      }
-    }
-    recoverAutomatically()
+      })
     return () => { cancelled = true }
-    // El enlace de recuperación se procesa una sola vez al abrir la página.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, tripId, recoveryFromUrl])
 
